@@ -52,7 +52,7 @@ Replace keeping many browser tabs open for CYOA images by providing a local app 
 
 ### View a CYOA
 
-- [ ] Clicking a CYOA in the list opens the viewer (data not yet loaded from DB).
+- [x] Clicking a CYOA in the list opens the viewer (data loaded from DB).
 - [x] Pages are displayed **vertically stacked** (not side by side) — the user scrolls down to see subsequent pages.
 - [x] **Zoom** — the user can zoom in/out on pages, with a reset button to return to default zoom.
 - [x] **Navigation mode toggle** — the user can choose between:
@@ -61,12 +61,13 @@ Replace keeping many browser tabs open for CYOA images by providing a local app 
 
 ### Edit a CYOA
 
-- [ ] Change tags (add/remove) — UI exists, DB not wired.
-- [ ] Change rating — UI exists, DB not wired.
-- [ ] Replace individual images (e.g. higher-quality version found elsewhere).
-- [x] Remove specific images (UI button works locally).
-- [ ] Add new images (inserted into the ordering) — no add button yet.
+- [x] Change tags (add/remove) — wired to DB.
+- [x] Change rating — wired to DB.
+- [x] Replace individual images (e.g. higher-quality version found elsewhere).
+- [x] Remove specific images (deletes from DB and filesystem on save).
+- [x] Add new images (inserted into the ordering).
 - [x] Reorder existing images (drag-and-drop via ImageOrderer).
+- [x] **Delete a CYOA** — confirmation dialog with a 1.5-second long-click to confirm. Deletes all images and DB records.
 
 ### Character / Build Notes
 
@@ -310,7 +311,4 @@ Changes that **must** be synchronized across multiple files:
 
 | File | Line area | What's missing |
 |------|-----------|---------------|
-| `ViewPage.tsx` | `useEffect` | Load CYOA detail + pages from DB |
-| `EditPage.tsx` | `useEffect` | Load existing CYOA data from DB |
-| `EditPage.tsx` | `allTags` state | Load existing tags from DB |
-| `EditPage.tsx` | `handleSave` | Save changes to DB |
+| — | — | All edit features wired |

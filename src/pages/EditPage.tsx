@@ -1,7 +1,25 @@
-import { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams, useNavigate, Link } from "react-router-dom";
 import CreatableSelect from "react-select/creatable";
 import ImageOrderer from "../components/ImageOrderer";
+import ImageDropZone from "../components/ImageDropZone";
+import {
+  getCyoa,
+  getPagesForCyoa,
+  getTagsForCyoa,
+  getAllTags,
+  getOrCreateTag,
+  updateCyoa,
+  replaceCyoaTags,
+  replacePages,
+  deleteCyoa,
+} from "../lib/db";
+import {
+  getImageUrl,
+  deleteImage,
+  deleteCyoaImages,
+  saveImagesToAppData,
+} from "../lib/images";
 
 interface ImportedImage {
   id: string;
@@ -19,21 +37,202 @@ interface TagOption {
 export default function EditPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
+  const [originalName, setOriginalName] = useState("");
   const [rating, setRating] = useState<number | null>(null);
   const [selectedTags, setSelectedTags] = useState<TagOption[]>([]);
-  const [allTags] = useState<TagOption[]>([]); // TODO: load from DB
+  const [allTags, setAllTags] = useState<TagOption[]>([]);
   const [images, setImages] = useState<ImportedImage[]>([]);
+  const [originalFilenames, setOriginalFilenames] = useState<string[]>([]);
   const [reordering, setReordering] = useState(false);
 
+  // Replace image state
+  const replaceIndexRef = useRef<number>(-1);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+
+  // Delete confirmation state
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState(0);
+  const deleteTimerRef = useRef<number | null>(null);
+  const deleteStartRef = useRef<number>(0);
+  const deleteAnimRef = useRef<number | null>(null);
+
+  const cyoaId = Number(id);
+
   useEffect(() => {
-    // TODO: load CYOA data from DB via Tauri command
+    if (!id) return;
+    async function load() {
+      const [row, pageRows, tagNames, tagRows] = await Promise.all([
+        getCyoa(cyoaId),
+        getPagesForCyoa(cyoaId),
+        getTagsForCyoa(cyoaId),
+        getAllTags(),
+      ]);
+      if (!row) {
+        navigate("/");
+        return;
+      }
+      setName(row.name);
+      setOriginalName(row.name);
+      setRating(row.rating);
+      setSelectedTags(tagNames.map((t) => ({ label: t, value: t })));
+      setAllTags(tagRows.map((t) => ({ label: t.name, value: t.name })));
+      setOriginalFilenames(pageRows.map((p) => p.filename));
+
+      const imgs: ImportedImage[] = await Promise.all(
+        pageRows.map(async (p) => {
+          const url = await getImageUrl(cyoaId, p.filename);
+          return {
+            id: String(p.id),
+            name: p.filename,
+            path: url,
+            preview: url,
+            file: new File([], p.filename), // placeholder — existing files are already on disk
+          };
+        })
+      );
+      setImages(imgs);
+      setLoading(false);
+    }
+    load();
   }, [id]);
 
-  const handleSave = () => {
-    // TODO: save changes via Tauri command
-    navigate(`/view/${id}`);
+  const handleSave = async () => {
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    try {
+      // Update name and rating
+      await updateCyoa(cyoaId, name.trim(), rating);
+
+      // Update tags
+      const tagIds: number[] = [];
+      for (const tag of selectedTags) {
+        tagIds.push(await getOrCreateTag(tag.value));
+      }
+      await replaceCyoaTags(cyoaId, tagIds);
+
+      // Determine which original files were removed (or replaced)
+      const currentExistingFilenames = new Set(
+        images.filter((img) => img.file.size === 0).map((img) => img.name)
+      );
+      for (const fn of originalFilenames) {
+        if (!currentExistingFilenames.has(fn)) {
+          await deleteImage(cyoaId, fn);
+        }
+      }
+
+      // Save new images (those with real File data, size > 0) and track their saved filenames
+      const newImageMap = new Map<number, string>();
+      const newEntries = images
+        .map((img, i) => ({ img, index: i }))
+        .filter(({ img }) => img.file.size > 0);
+
+      if (newEntries.length > 0) {
+        const saved = await saveImagesToAppData(
+          cyoaId,
+          name.trim(),
+          newEntries.map(({ img, index }) => ({
+            file: img.file,
+            position: index + 1,
+          }))
+        );
+        newEntries.forEach(({ index }, i) => {
+          newImageMap.set(index, saved[i].filename);
+        });
+      }
+
+      // Build page records with correct filenames
+      const pageRecords = images.map((img, i) => ({
+        filename: newImageMap.get(i) ?? img.name,
+        position: i + 1,
+      }));
+      await replacePages(cyoaId, pageRecords);
+
+      navigate(`/view/${id}`);
+    } catch (err) {
+      console.error("Save failed:", err);
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const handleDeleteStart = useCallback(() => {
+    deleteStartRef.current = Date.now();
+    const HOLD_DURATION = 1500; // 1.5 seconds
+
+    const tick = () => {
+      const elapsed = Date.now() - deleteStartRef.current;
+      const progress = Math.min(elapsed / HOLD_DURATION, 1);
+      setDeleteProgress(progress);
+      if (progress >= 1) {
+        // Delete confirmed
+        performDelete();
+        return;
+      }
+      deleteAnimRef.current = requestAnimationFrame(tick);
+    };
+    deleteAnimRef.current = requestAnimationFrame(tick);
+  }, [cyoaId]);
+
+  const handleDeleteEnd = useCallback(() => {
+    if (deleteAnimRef.current) {
+      cancelAnimationFrame(deleteAnimRef.current);
+      deleteAnimRef.current = null;
+    }
+    if (deleteTimerRef.current) {
+      clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = null;
+    }
+    setDeleteProgress(0);
+  }, []);
+
+  const handleReplace = (index: number) => {
+    replaceIndexRef.current = index;
+    replaceInputRef.current?.click();
+  };
+
+  const handleReplaceFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || replaceIndexRef.current < 0) return;
+    const idx = replaceIndexRef.current;
+    const url = URL.createObjectURL(file);
+    setImages((prev) => {
+      const copy = [...prev];
+      copy[idx] = {
+        id: `${Date.now()}-replace`,
+        name: file.name,
+        path: url,
+        preview: url,
+        file,
+      };
+      return copy;
+    });
+    replaceIndexRef.current = -1;
+    e.target.value = "";
+  };
+
+  const handleAddFiles = useCallback(
+    (newImgs: ImportedImage[]) => {
+      setImages((prev) => [...prev, ...newImgs]);
+    },
+    []
+  );
+
+  const performDelete = async () => {
+    try {
+      await deleteCyoaImages(cyoaId);
+      await deleteCyoa(cyoaId);
+      navigate("/");
+    } catch (err) {
+      console.error("Delete failed:", err);
+    }
+  };
+
+  if (loading) {
+    return <p style={{ padding: "2rem" }}>Loading…</p>;
+  }
 
   if (reordering) {
     return (
@@ -51,7 +250,10 @@ export default function EditPage() {
 
   return (
     <div style={{ padding: "2rem", maxWidth: "700px", margin: "0 auto" }}>
-      <h1 style={{ marginBottom: "1.5rem" }}>Edit CYOA</h1>
+      <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.5rem" }}>
+        <Link to={`/view/${id}`} style={{ color: "#6c63ff", textDecoration: "none" }}>← Back</Link>
+        <h1>Edit CYOA</h1>
+      </div>
 
       <label style={{ display: "block", marginBottom: "1rem" }}>
         <span style={{ display: "block", marginBottom: "0.3rem" }}>Name</span>
@@ -106,6 +308,14 @@ export default function EditPage() {
         />
       </label>
 
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={handleReplaceFile}
+      />
+
       <h3 style={{ marginTop: "1.5rem", marginBottom: "0.5rem" }}>Pages</h3>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "0.75rem" }}>
         {images.map((img, i) => (
@@ -128,6 +338,21 @@ export default function EditPage() {
               {i + 1}
             </span>
             <button
+              onClick={() => handleReplace(i)}
+              title="Replace image"
+              style={{
+                position: "absolute",
+                top: 4,
+                right: 32,
+                background: "#2980b9",
+                padding: "0.1rem 0.4rem",
+                fontSize: "0.75rem",
+                borderRadius: "4px",
+              }}
+            >
+              ↻
+            </button>
+            <button
               onClick={() => setImages(images.filter((_, j) => j !== i))}
               style={{
                 position: "absolute",
@@ -145,10 +370,71 @@ export default function EditPage() {
         ))}
       </div>
 
-      <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.5rem" }}>
-        <button onClick={() => setReordering(true)}>Reorder Pages</button>
-        <button onClick={handleSave}>Save Changes</button>
+      <div style={{ marginTop: "1rem" }}>
+        <ImageDropZone onFilesAdded={handleAddFiles} existingCount={images.length} />
       </div>
+
+      <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.5rem", alignItems: "center" }}>
+        <button onClick={() => setReordering(true)}>Reorder Pages</button>
+        <button onClick={handleSave} disabled={saving}>
+          {saving ? "Saving…" : "Save Changes"}
+        </button>
+        <button
+          onClick={() => setShowDeleteConfirm(!showDeleteConfirm)}
+          style={{ background: "#e74c3c", marginLeft: "auto" }}
+        >
+          Delete CYOA
+        </button>
+      </div>
+
+      {showDeleteConfirm && (
+        <div style={{
+          marginTop: "1rem",
+          padding: "1rem",
+          background: "#2a0a0a",
+          border: "1px solid #e74c3c",
+          borderRadius: "8px",
+        }}>
+          <p style={{ marginBottom: "0.75rem", color: "#ff6b6b" }}>
+            Are you sure you want to delete "<strong>{originalName}</strong>" and all its images?
+            This cannot be undone.
+          </p>
+          <p style={{ marginBottom: "0.75rem", fontSize: "0.85rem", color: "#888" }}>
+            Hold the button below for 1.5 seconds to confirm deletion.
+          </p>
+          <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+            <button
+              onMouseDown={handleDeleteStart}
+              onMouseUp={handleDeleteEnd}
+              onMouseLeave={handleDeleteEnd}
+              onTouchStart={handleDeleteStart}
+              onTouchEnd={handleDeleteEnd}
+              style={{
+                background: deleteProgress > 0
+                  ? `linear-gradient(90deg, #e74c3c ${deleteProgress * 100}%, #551a1a ${deleteProgress * 100}%)`
+                  : "#551a1a",
+                color: "#ff6b6b",
+                border: "1px solid #e74c3c",
+                padding: "0.6em 1.5em",
+                cursor: "pointer",
+                userSelect: "none",
+                minWidth: "180px",
+                transition: deleteProgress === 0 ? "background 0.2s" : "none",
+              }}
+            >
+              {deleteProgress > 0
+                ? `Deleting… ${Math.round(deleteProgress * 100)}%`
+                : "Hold to Delete"}
+            </button>
+            <button
+              onClick={() => { setShowDeleteConfirm(false); setDeleteProgress(0); }}
+              style={{ background: "#333" }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

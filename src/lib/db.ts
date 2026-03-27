@@ -93,6 +93,25 @@ export async function insertPages(
   }
 }
 
+// --- View page queries ---
+
+export async function getCyoa(cyoaId: number): Promise<CyoaRow | null> {
+  const d = await getDb();
+  const rows = await d.select<CyoaRow[]>(
+    "SELECT id, name, rating, created_at, updated_at FROM cyoas WHERE id = ?",
+    [cyoaId]
+  );
+  return rows.length > 0 ? rows[0] : null;
+}
+
+export async function getPagesForCyoa(cyoaId: number): Promise<PageRow[]> {
+  const d = await getDb();
+  return d.select<PageRow[]>(
+    "SELECT id, cyoa_id, filename, position FROM pages WHERE cyoa_id = ? ORDER BY position",
+    [cyoaId]
+  );
+}
+
 // --- List page queries ---
 
 export interface CyoaSummaryRow {
@@ -146,4 +165,51 @@ export async function getTagsForCyoas(
     map.set(row.cyoa_id, list);
   }
   return map;
+}
+
+// --- Edit page mutations ---
+
+export async function updateCyoa(
+  cyoaId: number,
+  name: string,
+  rating: number | null
+): Promise<void> {
+  const d = await getDb();
+  await d.execute(
+    "UPDATE cyoas SET name = ?, rating = ?, updated_at = datetime('now') WHERE id = ?",
+    [name, rating, cyoaId]
+  );
+}
+
+export async function replaceCyoaTags(
+  cyoaId: number,
+  tagIds: number[]
+): Promise<void> {
+  const d = await getDb();
+  await d.execute("DELETE FROM cyoa_tags WHERE cyoa_id = ?", [cyoaId]);
+  for (const tagId of tagIds) {
+    await d.execute(
+      "INSERT OR IGNORE INTO cyoa_tags (cyoa_id, tag_id) VALUES (?, ?)",
+      [cyoaId, tagId]
+    );
+  }
+}
+
+export async function replacePages(
+  cyoaId: number,
+  pages: { filename: string; position: number }[]
+): Promise<void> {
+  const d = await getDb();
+  await d.execute("DELETE FROM pages WHERE cyoa_id = ?", [cyoaId]);
+  for (const page of pages) {
+    await d.execute(
+      "INSERT INTO pages (cyoa_id, filename, position) VALUES (?, ?, ?)",
+      [cyoaId, page.filename, page.position]
+    );
+  }
+}
+
+export async function deleteCyoa(cyoaId: number): Promise<void> {
+  const d = await getDb();
+  await d.execute("DELETE FROM cyoas WHERE id = ?", [cyoaId]);
 }

@@ -13,10 +13,14 @@ interface CyoaSummary {
   updatedAt: string;
 }
 
+type SortKey = "name" | "rating" | "createdAt" | "updatedAt";
+
 export default function ListPage() {
   const [cyoas, setCyoas] = useState<CyoaSummary[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [sortKey, setSortKey] = useState<SortKey>("createdAt");
+  const [sortAsc, setSortAsc] = useState(false);
 
   useEffect(() => {
     loadCyoas();
@@ -66,6 +70,34 @@ export default function ListPage() {
     );
   });
 
+  const sorted = [...filtered].sort((a, b) => {
+    let cmp = 0;
+    switch (sortKey) {
+      case "name":
+        cmp = a.name.localeCompare(b.name);
+        break;
+      case "rating":
+        cmp = (a.rating ?? 0) - (b.rating ?? 0);
+        break;
+      case "createdAt":
+        cmp = a.createdAt.localeCompare(b.createdAt);
+        break;
+      case "updatedAt":
+        cmp = a.updatedAt.localeCompare(b.updatedAt);
+        break;
+    }
+    return sortAsc ? cmp : -cmp;
+  });
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortKey(key);
+      setSortAsc(key === "name"); // name defaults A→Z, others default newest-first
+    }
+  };
+
   return (
     <div style={{ padding: "2rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
@@ -80,16 +112,42 @@ export default function ListPage() {
         placeholder="Search by name or tag…"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        style={{ width: "100%", marginBottom: "1.5rem" }}
+        style={{ width: "100%", marginBottom: "0.75rem" }}
       />
+
+      <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1.5rem", flexWrap: "wrap" }}>
+        <span style={{ color: "#888", alignSelf: "center", fontSize: "0.85rem" }}>Sort:</span>
+        {([
+          ["name", "A–Z"],
+          ["rating", "Rating"],
+          ["createdAt", "Created"],
+          ["updatedAt", "Updated"],
+        ] as [SortKey, string][]).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => handleSort(key)}
+            style={{
+              padding: "0.3rem 0.7rem",
+              fontSize: "0.8rem",
+              background: sortKey === key ? "#6c63ff" : "#16213e",
+              color: sortKey === key ? "#fff" : "#aaa",
+              border: sortKey === key ? "1px solid #6c63ff" : "1px solid #333",
+              borderRadius: "6px",
+              cursor: "pointer",
+            }}
+          >
+            {label} {sortKey === key ? (sortAsc ? "▲" : "▼") : ""}
+          </button>
+        ))}
+      </div>
 
       {loading ? (
         <p style={{ color: "#888" }}>Loading…</p>
-      ) : filtered.length === 0 ? (
+      ) : sorted.length === 0 ? (
         <p style={{ color: "#888" }}>No CYOAs found. Add your first one!</p>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: "1.5rem" }}>
-          {filtered.map((cyoa) => (
+          {sorted.map((cyoa) => (
             <Link to={`/view/${cyoa.id}`} key={cyoa.id} style={{ textDecoration: "none" }}>
               <div style={{
                 background: "#16213e",

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
+import { getCyoa, getPagesForCyoa, getTagsForCyoa } from "../lib/db";
+import { getImageUrl } from "../lib/images";
 
 interface CyoaPage {
   id: number;
@@ -22,11 +24,68 @@ export default function ViewPage() {
   const [cyoa, setCyoa] = useState<CyoaDetail | null>(null);
   const [zoom, setZoom] = useState(1);
   const [navMode, setNavMode] = useState<NavMode>("smooth");
+  const [snapIndex, setSnapIndex] = useState(0);
 
   useEffect(() => {
-    // TODO: load CYOA detail from DB via Tauri command
-    void setCyoa;
+    if (!id) return;
+    const cyoaId = Number(id);
+    async function load() {
+      const row = await getCyoa(cyoaId);
+      if (!row) return;
+      const [pageRows, tags] = await Promise.all([
+        getPagesForCyoa(cyoaId),
+        getTagsForCyoa(cyoaId),
+      ]);
+      const pages: CyoaPage[] = await Promise.all(
+        pageRows.map(async (p) => ({
+          id: p.id,
+          path: await getImageUrl(cyoaId, p.filename),
+          position: p.position,
+        }))
+      );
+      setCyoa({
+        id: row.id,
+        name: row.name,
+        rating: row.rating,
+        tags,
+        pages,
+      });
+    }
+    load();
   }, [id]);
+
+  // Reset snap index when switching modes or loading new data
+  useEffect(() => {
+    setSnapIndex(0);
+  }, [navMode, cyoa?.id]);
+
+  // Keyboard navigation for snap mode
+  useEffect(() => {
+    if (navMode !== "snap" || !cyoa) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setSnapIndex((i) => Math.min(cyoa.pages.length - 1, i + 1));
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setSnapIndex((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [navMode, cyoa]);
+
+  // Ctrl + scroll wheel zoom (window-level to intercept before WebView2 native zoom)
+  useEffect(() => {
+    const handler = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.01 : 0.01;
+      setZoom((z) => Math.min(10, Math.max(0.01, z + delta)));
+    };
+    window.addEventListener("wheel", handler, { passive: false });
+    return () => window.removeEventListener("wheel", handler);
+  }, []);
 
   const resetZoom = () => setZoom(1);
 
@@ -34,18 +93,23 @@ export default function ViewPage() {
     return <p style={{ padding: "2rem" }}>Loading…</p>;
   }
 
+  const totalPages = cyoa.pages.length;
+
   return (
-    <div style={{ padding: "1rem" }}>
+    <div style={{
+      height: "100vh",
+      overflow: "hidden",
+      display: "flex",
+      flexDirection: "column",
+    }}>
       <div style={{
         display: "flex",
         justifyContent: "space-between",
         alignItems: "center",
-        marginBottom: "1rem",
-        position: "sticky",
-        top: 0,
         background: "#1a1a2e",
-        padding: "0.5rem 0",
+        padding: "0.5rem 1rem",
         zIndex: 10,
+        flexShrink: 0,
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
           <Link to="/">← Back</Link>
@@ -55,9 +119,9 @@ export default function ViewPage() {
           </Link>
         </div>
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-          <button onClick={() => setZoom((z) => Math.max(0.25, z - 0.25))}>−</button>
+          <button onClick={() => setZoom((z) => Math.max(0.01, z - 0.25))}>−</button>
           <button onClick={resetZoom}>Reset</button>
-          <button onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>+</button>
+          <button onClick={() => setZoom((z) => Math.min(10, z + 0.25))}>+</button>
           <span style={{ fontSize: "0.85rem", color: "#888", minWidth: "3rem", textAlign: "center" }}>
             {Math.round(zoom * 100)}%
           </span>
@@ -69,41 +133,60 @@ export default function ViewPage() {
             <option value="smooth">Smooth Scroll</option>
             <option value="snap">Snap Pages</option>
           </select>
+          {navMode === "snap" && (
+            <>
+              <button
+                onClick={() => setSnapIndex((i) => Math.max(0, i - 1))}
+                disabled={snapIndex === 0}
+                style={{ marginLeft: "0.5rem" }}
+              >
+                ◀ Prev
+              </button>
+              <span style={{ fontSize: "0.85rem", color: "#888" }}>
+                {snapIndex + 1} / {totalPages}
+              </span>
+              <button
+                onClick={() => setSnapIndex((i) => Math.min(totalPages - 1, i + 1))}
+                disabled={snapIndex === totalPages - 1}
+              >
+                Next ▶
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       <div style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: navMode === "smooth" ? "1rem" : 0,
-        scrollSnapType: navMode === "snap" ? "y mandatory" : undefined,
+        flex: 1,
         overflowY: "auto",
-        height: navMode === "snap" ? "calc(100vh - 80px)" : undefined,
+        overflowX: "hidden",
       }}>
-        {cyoa.pages.map((page) => (
-          <div
-            key={page.id}
-            style={{
-              scrollSnapAlign: navMode === "snap" ? "start" : undefined,
-              minHeight: navMode === "snap" ? "calc(100vh - 80px)" : undefined,
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "flex-start",
-            }}
-          >
+        {navMode === "smooth" ? (
+          cyoa.pages.map((page) => (
             <img
+              key={page.id}
               src={page.path}
               alt={`Page ${page.position}`}
               style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: "top center",
-                maxWidth: "100%",
-                transition: "transform 0.2s",
+                width: `${zoom * 100}%`,
+                display: "block",
+                margin: "0 auto",
               }}
             />
-          </div>
-        ))}
+          ))
+        ) : (
+          cyoa.pages[snapIndex] && (
+            <img
+              src={cyoa.pages[snapIndex].path}
+              alt={`Page ${cyoa.pages[snapIndex].position}`}
+              style={{
+                width: `${zoom * 100}%`,
+                display: "block",
+                margin: "0 auto",
+              }}
+            />
+          )
+        )}
       </div>
     </div>
   );

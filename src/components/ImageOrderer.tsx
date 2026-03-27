@@ -28,6 +28,7 @@ interface Props {
   groupName: string;
   onAccept: (ordered: ImportedImage[]) => void;
   onBack: () => void;
+  saving?: boolean;
 }
 
 function SortableImage({ image, index }: { image: ImportedImage; index: number }) {
@@ -68,7 +69,7 @@ function SortableImage({ image, index }: { image: ImportedImage; index: number }
   );
 }
 
-export default function ImageOrderer({ images, groupName, onAccept, onBack }: Props) {
+export default function ImageOrderer({ images, groupName, onAccept, onBack, saving }: Props) {
   const [ordered, setOrdered] = useState<ImportedImage[]>(images);
   const sensors = useSensors(useSensor(PointerSensor));
 
@@ -107,10 +108,22 @@ export default function ImageOrderer({ images, groupName, onAccept, onBack }: Pr
       </DndContext>
 
       <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.5rem" }}>
-        <button onClick={onBack} style={{ background: "#333" }}>
+        <button onClick={onBack} style={{ background: "#333" }} disabled={saving}>
           ← Back
         </button>
-        <button onClick={() => onAccept(ordered)}>Accept Order</button>
+        <button
+          onClick={() => onAccept(ordered)}
+          disabled={saving}
+          style={{ minWidth: "140px", position: "relative" }}
+        >
+          {saving ? (
+            <span className="pulsating-dots">
+              <span>.</span><span>.</span><span>.</span>
+            </span>
+          ) : (
+            "Accept Order"
+          )}
+        </button>
       </div>
     </div>
   );

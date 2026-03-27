@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import CreatableSelect from "react-select/creatable";
 import ImageDropZone from "../components/ImageDropZone";
 import ImageOrderer from "../components/ImageOrderer";
@@ -96,13 +96,17 @@ export default function AddPage() {
         groupName={name}
         onAccept={handleOrderAccepted}
         onBack={() => setStep("details")}
+        saving={saving}
       />
     );
   }
 
   return (
     <div style={{ padding: "2rem", maxWidth: "700px", margin: "0 auto" }}>
-      <h1 style={{ marginBottom: "1.5rem" }}>Add New CYOA</h1>
+      <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1.5rem" }}>
+        <Link to="/" style={{ color: "#6c63ff", textDecoration: "none" }}>← Back</Link>
+        <h1>Add New CYOA</h1>
+      </div>
 
       <label style={{ display: "block", marginBottom: "1rem" }}>
         <span style={{ display: "block", marginBottom: "0.3rem" }}>Name</span>
