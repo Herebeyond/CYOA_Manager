@@ -5,9 +5,12 @@ import ImageDropZone from "../components/ImageDropZone";
 import ImageOrderer from "../components/ImageOrderer";
 import {
   getAllTags,
+  getAllAuthors,
   createCyoa,
   getOrCreateTag,
+  getOrCreateAuthor,
   linkCyoaTags,
+  linkCyoaAuthors,
   insertPages,
 } from "../lib/db";
 import { saveImagesToAppData } from "../lib/images";
@@ -34,12 +37,18 @@ export default function AddPage() {
   const [rating, setRating] = useState<number | null>(null);
   const [selectedTags, setSelectedTags] = useState<TagOption[]>([]);
   const [allTags, setAllTags] = useState<TagOption[]>([]);
+  const [selectedAuthors, setSelectedAuthors] = useState<TagOption[]>([]);
+  const [allAuthors, setAllAuthors] = useState<TagOption[]>([]);
+  const [interactiveUrl, setInteractiveUrl] = useState("");
   const [images, setImages] = useState<ImportedImage[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     getAllTags().then((rows) => {
       setAllTags(rows.map((r) => ({ label: r.name, value: r.name })));
+    });
+    getAllAuthors().then((rows) => {
+      setAllAuthors(rows.map((r) => ({ label: r.name, value: r.name })));
     });
   }, []);
 
@@ -58,7 +67,7 @@ export default function AddPage() {
     setSaving(true);
     try {
       // 1. Create the CYOA record
-      const cyoaId = await createCyoa(name.trim(), rating);
+      const cyoaId = await createCyoa(name.trim(), rating, interactiveUrl.trim() || null);
 
       // 2. Handle tags (create new ones, get IDs, link to CYOA)
       const tagIds: number[] = [];
@@ -68,6 +77,16 @@ export default function AddPage() {
       }
       if (tagIds.length > 0) {
         await linkCyoaTags(cyoaId, tagIds);
+      }
+
+      // 2b. Handle authors
+      const authorIds: number[] = [];
+      for (const author of selectedAuthors) {
+        const authorId = await getOrCreateAuthor(author.value);
+        authorIds.push(authorId);
+      }
+      if (authorIds.length > 0) {
+        await linkCyoaAuthors(cyoaId, authorIds);
       }
 
       // 3. Save images to filesystem
@@ -159,6 +178,40 @@ export default function AddPage() {
             multiValueLabel: (base) => ({ ...base, color: "#a29bfe" }),
             input: (base) => ({ ...base, color: "#e0e0e0" }),
           }}
+        />
+      </label>
+
+      <label style={{ display: "block", marginBottom: "1rem" }}>
+        <span style={{ display: "block", marginBottom: "0.3rem" }}>Author (optional)</span>
+        <CreatableSelect
+          isMulti
+          options={allAuthors}
+          value={selectedAuthors}
+          onChange={(val) => setSelectedAuthors(val as TagOption[])}
+          placeholder="Search or add authors…"
+          styles={{
+            control: (base) => ({ ...base, background: "#16213e", borderColor: "#333" }),
+            menu: (base) => ({ ...base, background: "#16213e" }),
+            option: (base, state) => ({
+              ...base,
+              background: state.isFocused ? "#6c63ff33" : "transparent",
+              color: "#e0e0e0",
+            }),
+            multiValue: (base) => ({ ...base, background: "#6c63ff33" }),
+            multiValueLabel: (base) => ({ ...base, color: "#a29bfe" }),
+            input: (base) => ({ ...base, color: "#e0e0e0" }),
+          }}
+        />
+      </label>
+
+      <label style={{ display: "block", marginBottom: "1rem" }}>
+        <span style={{ display: "block", marginBottom: "0.3rem" }}>Interactive Version URL (optional)</span>
+        <input
+          type="url"
+          value={interactiveUrl}
+          onChange={(e) => setInteractiveUrl(e.target.value)}
+          placeholder="https://example.com/interactive-cyoa"
+          style={{ width: "100%" }}
         />
       </label>
 

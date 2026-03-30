@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { getCyoa, getPagesForCyoa, getTagsForCyoa } from "../lib/db";
 import { getImageUrl } from "../lib/images";
@@ -13,6 +13,7 @@ interface CyoaDetail {
   id: number;
   name: string;
   rating: number | null;
+  interactiveUrl: string | null;
   tags: string[];
   pages: CyoaPage[];
 }
@@ -25,6 +26,9 @@ export default function ViewPage() {
   const [zoom, setZoom] = useState(1);
   const [navMode, setNavMode] = useState<NavMode>("smooth");
   const [snapIndex, setSnapIndex] = useState(0);
+  const [currentPage, setCurrentPage] = useState(0);
+  const pageRefs = useRef<(HTMLImageElement | null)[]>([]);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -47,6 +51,7 @@ export default function ViewPage() {
         id: row.id,
         name: row.name,
         rating: row.rating,
+        interactiveUrl: row.interactive_url ?? null,
         tags,
         pages,
       });
@@ -73,6 +78,33 @@ export default function ViewPage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
+  }, [navMode, cyoa]);
+
+  // Track visible page in smooth scroll mode via scroll position
+  useEffect(() => {
+    if (navMode !== "smooth" || !cyoa) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const handleScroll = () => {
+      const containerTop = container.getBoundingClientRect().top;
+      const containerMid = containerTop + container.clientHeight / 2;
+      let closest = 0;
+      let closestDist = Infinity;
+      pageRefs.current.forEach((el, i) => {
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const imgMid = rect.top + rect.height / 2;
+        const dist = Math.abs(imgMid - containerMid);
+        if (dist < closestDist) {
+          closestDist = dist;
+          closest = i;
+        }
+      });
+      setCurrentPage(closest);
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+    return () => container.removeEventListener("scroll", handleScroll);
   }, [navMode, cyoa]);
 
   // Ctrl + scroll wheel zoom (window-level to intercept before WebView2 native zoom)
@@ -117,6 +149,18 @@ export default function ViewPage() {
           <Link to={`/edit/${cyoa.id}`}>
             <button style={{ fontSize: "0.85rem", padding: "0.3rem 0.8rem" }}>Edit</button>
           </Link>
+          {cyoa.interactiveUrl && (
+            <a
+              href={cyoa.interactiveUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ textDecoration: "none" }}
+            >
+              <button style={{ fontSize: "0.85rem", padding: "0.3rem 0.8rem", background: "#2980b9" }}>
+                Interactive ↗
+              </button>
+            </a>
+          )}
         </div>
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
           <button onClick={() => setZoom((z) => Math.max(0.01, z - 0.25))}>−</button>
@@ -153,18 +197,24 @@ export default function ViewPage() {
               </button>
             </>
           )}
+          {navMode === "smooth" && (
+            <span style={{ fontSize: "0.85rem", color: "#888", marginLeft: "0.5rem" }}>
+              {currentPage + 1} / {totalPages}
+            </span>
+          )}
         </div>
       </div>
 
-      <div style={{
+      <div ref={scrollContainerRef} style={{
         flex: 1,
         overflowY: "auto",
         overflowX: "hidden",
       }}>
         {navMode === "smooth" ? (
-          cyoa.pages.map((page) => (
+          cyoa.pages.map((page, i) => (
             <img
               key={page.id}
+              ref={(el) => { pageRefs.current[i] = el; }}
               src={page.path}
               alt={`Page ${page.position}`}
               style={{

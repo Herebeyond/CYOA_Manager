@@ -7,10 +7,14 @@ import {
   getCyoa,
   getPagesForCyoa,
   getTagsForCyoa,
+  getAuthorsForCyoa,
   getAllTags,
+  getAllAuthors,
   getOrCreateTag,
+  getOrCreateAuthor,
   updateCyoa,
   replaceCyoaTags,
+  replaceCyoaAuthors,
   replacePages,
   deleteCyoa,
 } from "../lib/db";
@@ -44,6 +48,9 @@ export default function EditPage() {
   const [rating, setRating] = useState<number | null>(null);
   const [selectedTags, setSelectedTags] = useState<TagOption[]>([]);
   const [allTags, setAllTags] = useState<TagOption[]>([]);
+  const [selectedAuthors, setSelectedAuthors] = useState<TagOption[]>([]);
+  const [allAuthors, setAllAuthors] = useState<TagOption[]>([]);
+  const [interactiveUrl, setInteractiveUrl] = useState("");
   const [images, setImages] = useState<ImportedImage[]>([]);
   const [originalFilenames, setOriginalFilenames] = useState<string[]>([]);
   const [reordering, setReordering] = useState(false);
@@ -64,11 +71,13 @@ export default function EditPage() {
   useEffect(() => {
     if (!id) return;
     async function load() {
-      const [row, pageRows, tagNames, tagRows] = await Promise.all([
+      const [row, pageRows, tagNames, tagRows, authorNames, authorRows] = await Promise.all([
         getCyoa(cyoaId),
         getPagesForCyoa(cyoaId),
         getTagsForCyoa(cyoaId),
         getAllTags(),
+        getAuthorsForCyoa(cyoaId),
+        getAllAuthors(),
       ]);
       if (!row) {
         navigate("/");
@@ -77,8 +86,11 @@ export default function EditPage() {
       setName(row.name);
       setOriginalName(row.name);
       setRating(row.rating);
+      setInteractiveUrl(row.interactive_url ?? "");
       setSelectedTags(tagNames.map((t) => ({ label: t, value: t })));
       setAllTags(tagRows.map((t) => ({ label: t.name, value: t.name })));
+      setSelectedAuthors(authorNames.map((a) => ({ label: a, value: a })));
+      setAllAuthors(authorRows.map((a) => ({ label: a.name, value: a.name })));
       setOriginalFilenames(pageRows.map((p) => p.filename));
 
       const imgs: ImportedImage[] = await Promise.all(
@@ -103,8 +115,8 @@ export default function EditPage() {
     if (saving || !name.trim()) return;
     setSaving(true);
     try {
-      // Update name and rating
-      await updateCyoa(cyoaId, name.trim(), rating);
+      // Update name, rating, and interactive URL
+      await updateCyoa(cyoaId, name.trim(), rating, interactiveUrl.trim() || null);
 
       // Update tags
       const tagIds: number[] = [];
@@ -112,6 +124,13 @@ export default function EditPage() {
         tagIds.push(await getOrCreateTag(tag.value));
       }
       await replaceCyoaTags(cyoaId, tagIds);
+
+      // Update authors
+      const authorIds: number[] = [];
+      for (const author of selectedAuthors) {
+        authorIds.push(await getOrCreateAuthor(author.value));
+      }
+      await replaceCyoaAuthors(cyoaId, authorIds);
 
       // Determine which original files were removed (or replaced)
       const currentExistingFilenames = new Set(
@@ -305,6 +324,40 @@ export default function EditPage() {
             multiValueLabel: (base) => ({ ...base, color: "#a29bfe" }),
             input: (base) => ({ ...base, color: "#e0e0e0" }),
           }}
+        />
+      </label>
+
+      <label style={{ display: "block", marginBottom: "1rem" }}>
+        <span style={{ display: "block", marginBottom: "0.3rem" }}>Author</span>
+        <CreatableSelect
+          isMulti
+          options={allAuthors}
+          value={selectedAuthors}
+          onChange={(val) => setSelectedAuthors(val as TagOption[])}
+          placeholder="Search or add authors…"
+          styles={{
+            control: (base) => ({ ...base, background: "#16213e", borderColor: "#333" }),
+            menu: (base) => ({ ...base, background: "#16213e" }),
+            option: (base, state) => ({
+              ...base,
+              background: state.isFocused ? "#6c63ff33" : "transparent",
+              color: "#e0e0e0",
+            }),
+            multiValue: (base) => ({ ...base, background: "#6c63ff33" }),
+            multiValueLabel: (base) => ({ ...base, color: "#a29bfe" }),
+            input: (base) => ({ ...base, color: "#e0e0e0" }),
+          }}
+        />
+      </label>
+
+      <label style={{ display: "block", marginBottom: "1rem" }}>
+        <span style={{ display: "block", marginBottom: "0.3rem" }}>Interactive Version URL</span>
+        <input
+          type="url"
+          value={interactiveUrl}
+          onChange={(e) => setInteractiveUrl(e.target.value)}
+          placeholder="https://example.com/interactive-cyoa"
+          style={{ width: "100%" }}
         />
       </label>
 

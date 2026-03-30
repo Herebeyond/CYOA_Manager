@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getAllCyoas, getTagsForCyoas } from "../lib/db";
+import { getAllCyoas, getTagsForCyoas, getAuthorsForCyoas } from "../lib/db";
 import { getImageUrl } from "../lib/images";
 
 interface CyoaSummary {
@@ -8,7 +8,10 @@ interface CyoaSummary {
   name: string;
   thumbnail: string;
   rating: number | null;
+  hasInteractive: boolean;
   tags: string[];
+  authors: string[];
+  pageCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -31,6 +34,7 @@ export default function ListPage() {
       const rows = await getAllCyoas();
       const ids = rows.map((r) => r.id);
       const tagsMap = await getTagsForCyoas(ids);
+      const authorsMap = await getAuthorsForCyoas(ids);
 
       const summaries: CyoaSummary[] = await Promise.all(
         rows.map(async (row) => {
@@ -47,7 +51,10 @@ export default function ListPage() {
             name: row.name,
             thumbnail,
             rating: row.rating,
+            hasInteractive: !!row.interactive_url,
             tags: tagsMap.get(row.id) ?? [],
+            authors: authorsMap.get(row.id) ?? [],
+            pageCount: row.page_count,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
           };
@@ -64,9 +71,11 @@ export default function ListPage() {
 
   const filtered = cyoas.filter((c) => {
     const q = search.toLowerCase();
+    if (!q) return true;
     return (
       c.name.toLowerCase().includes(q) ||
-      c.tags.some((t) => t.toLowerCase().includes(q))
+      c.tags.some((t) => t.toLowerCase().includes(q)) ||
+      c.authors.some((a) => a.toLowerCase().includes(q))
     );
   });
 
@@ -171,10 +180,24 @@ export default function ListPage() {
                   <p style={{ fontSize: "0.75rem", color: "#888" }}>
                     Created {cyoa.createdAt} · Updated {cyoa.updatedAt}
                   </p>
+                  <p style={{ fontSize: "0.75rem", color: "#aaa" }}>
+                    {cyoa.pageCount} page{cyoa.pageCount !== 1 ? "s" : ""}
+                  </p>
                   {cyoa.rating != null && (
                     <p style={{ color: "#ffc107" }}>{"★".repeat(cyoa.rating)}</p>
                   )}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "0.3rem", marginTop: "0.5rem" }}>
+                    {cyoa.hasInteractive && (
+                      <span style={{
+                        background: "#2980b933",
+                        color: "#5dade2",
+                        padding: "0.15rem 0.5rem",
+                        borderRadius: "999px",
+                        fontSize: "0.75rem",
+                      }}>
+                        Interactive ↗
+                      </span>
+                    )}
                     {cyoa.tags.map((tag) => (
                       <span key={tag} style={{
                         background: "#6c63ff33",
@@ -187,6 +210,11 @@ export default function ListPage() {
                       </span>
                     ))}
                   </div>
+                  {cyoa.authors.length > 0 && (
+                    <p style={{ fontSize: "0.75rem", color: "#888", marginTop: "0.4rem" }}>
+                      by {cyoa.authors.join(", ")}
+                    </p>
+                  )}
                 </div>
               </div>
             </Link>

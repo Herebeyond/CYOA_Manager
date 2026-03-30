@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { readFile } from "@tauri-apps/plugin-fs";
+import { useCallback, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 interface ImportedImage {
   id: string;
@@ -18,6 +17,7 @@ interface Props {
 export default function ImageDropZone({ onFilesAdded, existingCount }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const processFiles = useCallback(
     (fileList: FileList) => {
@@ -33,63 +33,83 @@ export default function ImageDropZone({ onFilesAdded, existingCount }: Props) {
     [onFilesAdded, existingCount]
   );
 
-  // Tauri native file drop — OS file drops are intercepted by Tauri
-  // and don't reach the WebView's HTML drag events.
-  useEffect(() => {
-    const webview = getCurrentWebviewWindow();
-    const unlisten = webview.onDragDropEvent(async (event) => {
-      if (event.payload.type === "over") {
-        setDragging(true);
-      } else if (event.payload.type === "leave") {
-        setDragging(false);
-      } else if (event.payload.type === "drop") {
-        setDragging(false);
-        const paths: string[] = event.payload.paths;
-        const imageExts = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
-        const imagePaths = paths.filter((p) => {
-          const ext = p.substring(p.lastIndexOf(".")).toLowerCase();
-          return imageExts.includes(ext);
-        });
+  const extractImageUrl = (dt: DataTransfer): string | null => {
+    const uriList = dt.getData("text/uri-list");
+    if (uriList) {
+      const first = uriList.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.trim();
+      if (first && (first.startsWith("http://") || first.startsWith("https://"))) return first;
+    }
+    const html = dt.getData("text/html");
+    if (html) {
+      const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+      if (match && (match[1].startsWith("http://") || match[1].startsWith("https://"))) return match[1];
+    }
+    const text = dt.getData("text/plain")?.trim();
+    if (text && (text.startsWith("http://") || text.startsWith("https://"))) return text;
+    return null;
+  };
 
-        const newImages: ImportedImage[] = [];
-        for (let i = 0; i < imagePaths.length; i++) {
-          const filePath = imagePaths[i];
-          const fileName = filePath.split(/[\\/]/).pop() ?? `image_${i}`;
-          const bytes = await readFile(filePath);
-          const blob = new Blob([bytes]);
-          const file = new File([blob], fileName);
-          const url = URL.createObjectURL(blob);
-          newImages.push({
-            id: `${Date.now()}-${existingCount + i}`,
-            name: fileName,
-            path: url,
-            preview: url,
-            file,
-          });
-        }
-        if (newImages.length > 0) {
-          onFilesAdded(newImages);
-        }
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
+
+    // Local files dropped from the OS file explorer
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const imageExts = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
+      const imageFiles = Array.from(e.dataTransfer.files).filter((f) => {
+        const ext = f.name.substring(f.name.lastIndexOf(".")).toLowerCase();
+        return imageExts.includes(ext);
+      });
+      if (imageFiles.length > 0) {
+        const dt = new DataTransfer();
+        imageFiles.forEach((f) => dt.items.add(f));
+        processFiles(dt.files);
+        return;
       }
-    });
+    }
 
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, [existingCount, onFilesAdded]);
+    // Web image dragged from a browser — extract the URL and download
+    const url = extractImageUrl(e.dataTransfer);
+    if (!url) return;
+
+    setDownloading(true);
+    try {
+      const result = await invoke<{ data: number[]; filename: string }>("download_image_from_url", { url });
+      const bytes = new Uint8Array(result.data);
+      const blob = new Blob([bytes]);
+      const file = new File([blob], result.filename);
+      const objectUrl = URL.createObjectURL(blob);
+      onFilesAdded([{
+        id: `${Date.now()}-${existingCount}`,
+        name: result.filename,
+        path: objectUrl,
+        preview: objectUrl,
+        file,
+      }]);
+    } catch (err) {
+      console.error("Failed to download image from URL:", err);
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <div
       onClick={() => inputRef.current?.click()}
+      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={(e) => { e.preventDefault(); setDragging(false); }}
+      onDrop={handleDrop}
       style={{
         border: dragging ? "2px dashed #6c63ff" : "2px dashed #6c63ff55",
         background: dragging ? "#6c63ff11" : "transparent",
         borderRadius: "12px",
         padding: "2rem",
         textAlign: "center",
-        cursor: "pointer",
+        cursor: downloading ? "wait" : "pointer",
         color: "#888",
         transition: "border-color 0.2s, background 0.2s",
+        opacity: downloading ? 0.7 : 1,
       }}
     >
       <input
@@ -103,10 +123,14 @@ export default function ImageDropZone({ onFilesAdded, existingCount }: Props) {
         }}
       />
       <p style={{ fontSize: "1.1rem" }}>
-        {dragging ? "Drop images here!" : "Drop images here or click to browse"}
+        {downloading
+          ? "Downloading image from URL…"
+          : dragging
+            ? "Drop images here!"
+            : "Drop images here or click to browse"}
       </p>
       <p style={{ fontSize: "0.85rem", marginTop: "0.5rem" }}>
-        Supports PNG, JPG, WebP, GIF
+        Supports PNG, JPG, WebP, GIF — local files or images from the web
       </p>
     </div>
   );

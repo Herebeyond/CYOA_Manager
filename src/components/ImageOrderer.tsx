@@ -31,7 +31,7 @@ interface Props {
   saving?: boolean;
 }
 
-function SortableImage({ image, index }: { image: ImportedImage; index: number }) {
+function SortableImage({ image, index, onRemove }: { image: ImportedImage; index: number; onRemove: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
     id: image.id,
   });
@@ -65,6 +65,24 @@ function SortableImage({ image, index }: { image: ImportedImage; index: number }
       >
         {index + 1}
       </span>
+      <button
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); onRemove(); }}
+        style={{
+          position: "absolute",
+          top: 4,
+          right: 4,
+          background: "#e74c3c",
+          color: "#fff",
+          border: "none",
+          padding: "0.1rem 0.4rem",
+          borderRadius: "4px",
+          fontSize: "0.75rem",
+          cursor: "pointer",
+        }}
+      >
+        ✕
+      </button>
     </div>
   );
 }
@@ -101,7 +119,12 @@ export default function ImageOrderer({ images, groupName, onAccept, onBack, savi
             }}
           >
             {ordered.map((image, index) => (
-              <SortableImage key={image.id} image={image} index={index} />
+              <SortableImage
+                key={image.id}
+                image={image}
+                index={index}
+                onRemove={() => setOrdered((prev) => prev.filter((_, i) => i !== index))}
+              />
             ))}
           </div>
         </SortableContext>

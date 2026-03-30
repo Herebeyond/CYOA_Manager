@@ -6,6 +6,10 @@ A self-hosted app to store, organize, and browse community-made CYOA (Choose You
 
 Replace keeping many browser tabs open for CYOA images by providing a local app that stores them as organized image groups, viewable without a browser.
 
+## VERY IMPORTANT!!!
+
+No matter what you do, **do not** do anything that could cause the loss of existing data (images or database records). Always back up the `cyoa.db` file and the `images/` directory before making changes to the codebase, especially when modifying anything related to file handling, database schema, or Tauri commands. Data integrity is paramount. If you need to make changes that could affect data, implement a backup-and-restore mechanism first.
+
 ## Tech Stack
 
 - [x] **Framework**: [Tauri v2](https://v2.tauri.app/) — lightweight desktop app using the system WebView2 (no bundled Chromium). Builds to a small `.exe`.

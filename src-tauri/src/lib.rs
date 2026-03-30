@@ -2,6 +2,12 @@ use std::fs;
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+#[derive(serde::Serialize)]
+struct DownloadedImage {
+    data: Vec<u8>,
+    filename: String,
+}
+
 #[tauri::command]
 fn get_images_dir(app: tauri::AppHandle) -> Result<String, String> {
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -48,6 +54,66 @@ fn get_image_path(app: tauri::AppHandle, cyoa_id: i64, filename: String) -> Resu
     Ok(file_path.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+async fn download_image_from_url(url: String) -> Result<DownloadedImage, String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("Only HTTP and HTTPS URLs are supported".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .user_agent("CYOA-Image-Manager/0.1")
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let response = client.get(&url).send().await.map_err(|e| e.to_string())?;
+
+    if !response.status().is_success() {
+        return Err(format!("HTTP error: {}", response.status()));
+    }
+
+    if let Some(len) = response.content_length() {
+        if len > 100 * 1024 * 1024 {
+            return Err("Image too large (max 100 MB)".to_string());
+        }
+    }
+
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|ct| ct.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+
+    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
+
+    if bytes.len() > 100 * 1024 * 1024 {
+        return Err("Image too large (max 100 MB)".to_string());
+    }
+
+    let ext = if content_type.contains("png") {
+        "png"
+    } else if content_type.contains("gif") {
+        "gif"
+    } else if content_type.contains("webp") {
+        "webp"
+    } else if content_type.contains("bmp") {
+        "bmp"
+    } else if content_type.contains("jpeg") || content_type.contains("jpg") {
+        "jpg"
+    } else {
+        let u = url.to_lowercase();
+        if u.contains(".png") { "png" }
+        else if u.contains(".gif") { "gif" }
+        else if u.contains(".webp") { "webp" }
+        else if u.contains(".bmp") { "bmp" }
+        else { "jpg" }
+    };
+
+    let filename = format!("web_image.{}", ext);
+    Ok(DownloadedImage { data: bytes.to_vec(), filename })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -57,12 +123,26 @@ pub fn run() {
             tauri_plugin_sql::Builder::new()
                 .add_migrations(
                     "sqlite:cyoa.db",
-                    vec![Migration {
-                        version: 1,
-                        description: "Initial schema",
-                        sql: include_str!("../migrations/001_init.sql"),
-                        kind: MigrationKind::Up,
-                    }],
+                    vec![
+                        Migration {
+                            version: 1,
+                            description: "Initial schema",
+                            sql: include_str!("../migrations/001_init.sql"),
+                            kind: MigrationKind::Up,
+                        },
+                        Migration {
+                            version: 2,
+                            description: "Add authors",
+                            sql: include_str!("../migrations/002_authors.sql"),
+                            kind: MigrationKind::Up,
+                        },
+                        Migration {
+                            version: 3,
+                            description: "Add interactive URL",
+                            sql: include_str!("../migrations/003_interactive_url.sql"),
+                            kind: MigrationKind::Up,
+                        },
+                    ],
                 )
                 .build(),
         )
@@ -72,6 +152,7 @@ pub fn run() {
             delete_image,
             delete_cyoa_images,
             get_image_path,
+            download_image_from_url,
         ])
         .setup(|_app| {
             Ok(())

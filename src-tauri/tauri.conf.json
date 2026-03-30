@@ -15,8 +15,10 @@
         "title": "CYOA Image Manager",
         "width": 1200,
         "height": 800,
+        "center": true,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {
