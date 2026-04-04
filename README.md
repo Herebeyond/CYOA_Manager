@@ -23,12 +23,10 @@ Grab the latest **portable exe** from [Releases](https://github.com/Herebeyond/C
 
 Requires [Node.js](https://nodejs.org/) (LTS) and [Rust](https://rustup.rs/).
 
-```bash
-# Install dependencies
-npm install
-
-# Run in dev mode (hot-reload)
-npm run tauri dev
-
-# Build release exe
-npm run tauri build
+| Command | Description |
+|---------|-------------|
+| `npm install` | Install dependencies |
+| `npm run tauri dev` | Run in dev mode (hot-reload frontend, rebuilds Rust on change) |
+| `npm run tauri-build` | Build release `.exe` and copy it to the project root as `CYOA-Image-Manager.exe` |
+| `npm run tauri-clean` | Wipe the Rust build cache (`cargo clean`) |
+| `npm run tauri-rebuild` | Clean + build in one step (use when the exe seems outdated) |
